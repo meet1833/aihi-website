@@ -1,0 +1,10 @@
+{
+  "name": "aihi-website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "pages": "node tools/build-pages.mjs",
+    "media": "zsh tools/build-media.sh",
+    "serve": "python3 -m http.server 8123"
+  }
+}

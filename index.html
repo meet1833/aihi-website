@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>AIHI Studios — AI &amp; hybrid films, made in India</title>
+  <meta name="description" content="Every AI film starts as noise. Ours start with a story. AIHI Studios makes AI ad films, hybrid films, micro-dramas, animation and VFX from India.">
+  <meta name="theme-color" content="#0c0b09">
+  <!-- test site: keep it out of search engines. TODO(owner): remove at launch -->
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,700..900&family=Baloo+2:wght@600;700&family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,500..800&family=Unbounded:wght@700;800&display=swap">
+  <link rel="stylesheet" href="css/site.css">
+  <link rel="preload" as="image" href="media/logo-mask.png">
+  <!-- The intro plays once per visitor (?intro replays it). Reduced motion, deep links and lite mode skip it.
+       Lite mode (?lite, or Data Saver on) swaps the 3D sphere for a still grid of the films. -->
+  <script>try{var d=document.documentElement,q=new URLSearchParams(location.search),seen=null,rm=matchMedia('(prefers-reduced-motion: reduce)').matches,lite=q.has('lite')||!!(navigator.connection&&navigator.connection.saveData);try{seen=localStorage.getItem('aihi-intro-seen')}catch(x){}if(q.has('intro'))seen=null;d.classList.add('js');if(rm)d.classList.add('rm');if(lite)d.classList.add('lite');d.classList.add((seen||rm||lite||location.hash)?'no-intro':'is-intro')}catch(e){}</script>
+  <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js", "lenis": "./vendor/lenis.mjs" } }</script>
+  <script src="vendor/gsap.min.js"></script>
+  <script src="vendor/ScrollTrigger.min.js"></script>
+  <script src="vendor/SplitText.min.js"></script>
+  <script type="module" src="js/home.js"></script>
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"Organization","name":"AIHI Studios","description":"AI and hybrid films for brands, made in India.","url":"https://aihistudios.com/"}
+  </script>
+</head>
+<body class="home">
+  <canvas id="stage" aria-hidden="true"></canvas>
+  <canvas id="climb" aria-hidden="true"></canvas>
+  <div class="grain" aria-hidden="true"></div>
+  <div class="letterbox letterbox--t" aria-hidden="true"></div>
+  <div class="letterbox letterbox--b" aria-hidden="true"></div>
+  <button class="btn glass skip-intro" type="button" id="skip-intro" hidden>Skip intro</button>
+
+  <header class="site-head">
+    <div class="site-head__id">
+      <a class="brand" href="./" aria-label="AIHI Studios, home"><img src="media/logo-cream.png" alt="AIHI Studios" width="937" height="749"></a>
+      <p class="who mono" id="who">AI &amp; hybrid film studio · Made in India</p>
+    </div>
+    <div class="work-tools" id="work-tools" role="group" aria-label="Browse the films" data-ui>
+      <div class="work-tools__chips" id="work-filter"></div>
+      <div class="work-tools__look">
+        <button class="look-btn glass" type="button" data-look="-1" aria-label="Look left">◀</button>
+        <button class="look-btn glass" type="button" data-look="1" aria-label="Look right">▶</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- SC 01 · The work: we arrive inside the sphere; scrolling pushes forward through the films -->
+    <section class="globe" id="work" data-scene="The work" aria-labelledby="work-title">
+      <h1 class="sr-only">AIHI Studios — AI and hybrid films, made in India</h1>
+      <div class="globe__pin">
+        <div class="globe__grid" id="work-grid" hidden></div>
+        <div class="globe__caption glass" id="globe-caption" data-ui>
+          <p class="slug mono"><b>SC 01</b> The work</p>
+          <h2 id="work-title" data-type data-type-manual>A tea stall in the rain. A tiger in the ghats. A man among the stars.</h2>
+          <p class="globe__how" id="globe-how" data-type data-type-manual>Every one written, built and finished by our team. Drag to look · Tap a film · Scroll for the rest ↓</p>
+        </div>
+      </div>
+      <!-- every film as a plain button: for keyboards and screen readers (shows itself when focused) -->
+      <nav class="film-list glass" aria-label="The films">
+        <p class="mono">The films</p>
+        <ul id="work-list"></ul>
+      </nav>
+    </section>
+
+    <!-- SC 02 · Worlds -->
+    <section class="wwd" id="worlds" data-scene="Worlds" data-cue="Pick a world" aria-labelledby="wwd-title">
+      <div class="wwd__pin">
+        <div class="wwd__bg" id="wwd-bg" aria-hidden="true"></div>
+        <div class="wwd__head">
+          <h2 class="slug mono" id="wwd-title"><b>SC 02</b> Pick a world</h2>
+          <p class="wwd__hint mono">Scroll to turn<br>Tap to enter</p>
+        </div>
+        <div class="drum"><ul class="drum__list" id="drum"></ul></div>
+        <div class="drum__meta" aria-live="polite"><span class="drum__tag" id="drum-tag"></span><span class="drum__count mono" id="drum-count"></span></div>
+      </div>
+    </section>
+
+    <!-- SC 03 · The craft -->
+    <section class="section" id="craft" data-scene="The craft">
+      <p class="slug mono"><b>SC 03</b> The craft</p>
+      <h2 class="h2" data-type>We’re karigars,<br>not <em>prompt-typists.</em></h2>
+      <div class="steps">
+        <article class="step glass"><span class="step__n mono">01</span><h3>Katha<small>the story</small></h3><p>Every film starts on paper: a script, a board, and a reason the audience should care — before a single frame is generated.</p></article>
+        <article class="step glass"><span class="step__n mono">02</span><h3>Frames<small>the look</small></h3><p>You approve the cast, the world and the key frames first. No surprises in the edit.</p></article>
+        <article class="step glass"><span class="step__n mono">03</span><h3>Film<small>the finish</small></h3><p>We shoot what must be real, generate the rest, then cut, score, grade and deliver every format you need.</p></article>
+      </div>
+      <p class="note">On AI and rights: we only use faces, voices and brand assets we have permission for, and we will always tell you which parts of a film were shot and which were generated.</p>
+
+      <div class="ba-wrap ba-wrap--home">
+        <p class="slug mono"><b>Proof</b> Real or imagined · drag the line</p>
+        <div class="ba" data-src="media/hybrid-pair-placeholder.mp4">
+          <canvas aria-hidden="true"></canvas>
+          <span class="ba__tag ba__tag--l glass mono">Shot on the day</span>
+          <span class="ba__tag ba__tag--r glass mono">Hybrid · with AI</span>
+          <div class="ba__line"></div>
+          <div class="ba__knob glass"><svg viewBox="0 0 26 26" aria-hidden="true"><path d="M10 7l-6 6 6 6M16 7l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+          <input type="range" min="0" max="1000" value="500" aria-label="Before and after: drag right to reveal the original footage">
+        </div>
+        <!-- TODO(owner): replace the placeholder with a real original + hybrid pair, stacked (original on top). -->
+        <p class="ba__note"><b>Placeholder pair.</b> The real before / after from one of our hybrid films goes here.</p>
+      </div>
+
+      <div class="clients">
+        <p class="slug mono">Films for</p>
+        <ul id="clients-list"></ul>
+      </div>
+    </section>
+
+    <!-- SC 04 · Your story -->
+    <section class="section" id="contact" data-scene="Your story">
+      <div class="contact">
+        <div>
+          <p class="slug mono"><b>SC 04</b> Your story</p>
+          <h2 class="h2" data-type>Bring us<br>the <em>story.</em></h2>
+          <p class="contact__lede">Or just the problem. We’ll find the story in it.</p>
+          <p class="contact__reply" id="reply-promise"></p>
+          <div class="contact__alt">
+            <a class="btn glass" id="wa-link" href="#" target="_blank" rel="noopener">WhatsApp us</a>
+            <a class="btn glass" id="mail-link" href="#">Email us</a>
+          </div>
+          <div class="sign"><p class="deva" lang="hi">कहानी आपकी, दुनिया हम बनाएँगे।</p><small>Your story. We’ll build its world.</small></div>
+        </div>
+        <form class="form glass" id="brief" novalidate>
+          <div class="row2">
+            <div class="field"><label for="f-name">Your name</label><input id="f-name" name="name" autocomplete="name" required></div>
+            <div class="field"><label for="f-company">Brand or company</label><input id="f-company" name="company" autocomplete="organization" required></div>
+          </div>
+          <div class="field"><label for="f-contact">Email or phone</label><input id="f-contact" name="contact" autocomplete="email" required></div>
+          <fieldset class="field"><legend>What are we making?</legend><div class="chips" id="f-services"></div></fieldset>
+          <div class="row2">
+            <div class="field"><label for="f-budget">Budget (optional)</label>
+              <select id="f-budget" name="budget"><option value="">Not sure yet</option><option>Under ₹5 lakh</option><option>₹5–15 lakh</option><option>₹15–40 lakh</option><option>₹40 lakh +</option></select></div>
+            <div class="field"><label for="f-date">When do you need it? (optional)</label><input id="f-date" name="date" type="date"></div>
+          </div>
+          <div class="field"><label for="f-msg">The story so far (optional)</label><textarea id="f-msg" name="message" rows="3" placeholder="A launch, a feeling, a deadline…"></textarea></div>
+          <input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+          <div class="form__foot">
+            <small id="form-status" role="status">Takes under a minute.</small>
+            <button class="btn btn--solid" type="submit">Send the brief</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot"><span>© 2026 AIHI Studios · Stories made in India</span><a href="#top">Back to the start</a></footer>
+
+  <nav class="dock glass" id="dock" aria-label="Scenes">
+    <button class="dock__play" type="button" data-reel aria-label="Play the showreel, 60 seconds"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 1l11 6-11 6z" fill="currentColor"/></svg><span class="dock__play-label">Showreel</span><small class="dock__play-len">60s</small></button>
+    <div class="dock__track">
+      <div class="dock__meta"><span class="dock__sc mono" id="dock-sc">SC 01</span><span class="dock__name" id="dock-name">The work</span><span class="dock__next" id="dock-next">1/4 · Next: Pick a world</span></div>
+      <div class="dock__bar" id="dock-bar"><div class="dock__fill" id="dock-fill"></div></div>
+    </div>
+    <button class="dock__pause" type="button" id="dock-pause" aria-pressed="false" aria-label="Pause motion" title="Pause motion"><svg viewBox="0 0 14 14" aria-hidden="true"><path class="i-pause" d="M3.5 2h2.4v10H3.5zM8.1 2h2.4v10H8.1z" fill="currentColor"/><path class="i-play" d="M3.5 1.6l8.5 5.4-8.5 5.4z" fill="currentColor"/></svg></button>
+    <a class="dock__cta" href="#contact" data-to="#contact"><span class="dock__cta-long">Send a brief</span><span class="dock__cta-short">Brief</span></a>
+  </nav>
+  <button class="cue glass" type="button" id="cue" hidden data-ui></button>
+
+  <div class="hover-tag glass" id="hover-tag" aria-hidden="true"></div>
+
+  <dialog class="reel" id="reel" aria-label="Showreel">
+    <div class="reel__bar"><span class="reel__title" id="reel-title">Showreel · 60s</span><button class="btn glass" type="button" data-reel-close>Close</button></div>
+    <video id="reel-video" controls playsinline preload="none" poster="media/reel-poster.jpg"></video>
+    <div class="reel__actions">
+      <a class="btn btn--solid" id="reel-brief" href="./#contact">Brief us on something like this</a>
+      <a class="btn glass" id="reel-wa" href="#" target="_blank" rel="noopener">WhatsApp us</a>
+    </div>
+  </dialog>
+
+  <noscript><style>.brand{opacity:1}.dock{transform:translate(-50%,0)}</style></noscript>
+</body>
+</html>
