@@ -157,7 +157,8 @@ export class Collaborators {
     const { small, big } = settings;
     const letter = gsap.utils.mapRange(small.size, big.size, small.letter, big.letter, gsap.utils.clamp(small.size, big.size, em));
     const vary = gsap.utils.random(1 - settings.jitter, 1 + settings.jitter, true);
-    this.timeline = gsap.timeline({ delay });
+    this.el.classList.remove('is-typed');
+    this.timeline = gsap.timeline({ delay, onComplete: () => this.el.classList.add('is-typed') });
 
     this.people.forEach((person) => {
       const key = letter / person.speed;
@@ -209,6 +210,7 @@ export class Collaborators {
 
   reset() {
     this.timeline?.kill();
+    this.el.classList.remove('is-typed');
     this.chars.forEach((ch) => { ch.classList.remove('is-fresh'); ch.style.opacity = ''; });
     this.people.forEach((person) => gsap.set(person.caret, { autoAlpha: 0 }));
   }
@@ -216,6 +218,7 @@ export class Collaborators {
   // The whole text at once, for reduced motion
   show() {
     this.timeline?.kill();
+    this.el.classList.add('is-typed');
     this.chars.forEach((ch) => { ch.classList.remove('is-fresh'); ch.style.opacity = 1; });
     this.people.forEach((person) => gsap.set(person.caret, { autoAlpha: 0 }));
   }

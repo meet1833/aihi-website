@@ -6,6 +6,7 @@ import { $, reduced, mobile, initScroll, initReel, initMotion, autoHideHeader } 
 import { track } from './track.js';
 import { SERVICES } from './data.js';
 import { initSlider } from './slider.js';
+import { riseLines, slugClapper, magnetic, parallax } from './motion.js';
 
 const html = document.documentElement;
 const s = SERVICES.find((x) => x.slug === document.body.dataset.slug) || SERVICES[0];
@@ -29,34 +30,45 @@ $('.dock__cta')?.addEventListener('click', () => track('brief_click', { from: 'd
 
 // the world's name and its line are typed in by the three writers
 function heroIn() {
-  gsap.set('.svc-hero__copy', { visibility: 'visible', animation: 'none' });
-  new Collaborators($('.svc-title')).play();
-  new Collaborators($('.svc-tag')).play({ delay: 0.7 });
-  gsap.from('.svc-hero [data-fade]', { opacity: 0, y: 18, duration: 1.2, ease: 'power3.out', stagger: 0.12, delay: 0.2 });
+  gsap.set('.svc-title, .svc-tag', { visibility: 'visible', animation: 'none' });
+  // phones: the title is typed in under 600 ms, then the line under it
+  const fx = new Collaborators($('.svc-title'));
+  const title = fx.play();
+  const t = title ? Math.min(title.duration(), 0.6) : 0;
+  if (title && title.duration() > 0.6) title.timeScale(title.duration() / 0.6);
+  // a slow phone that still shows only a caret after a second gets the title set plainly
+  if (title) setTimeout(() => { if (title.progress() < 0.2) fx.show(); }, 1000);
+  new Collaborators($('.svc-tag')).play({ delay: t + 0.1 });
 }
 
 async function arrive() {
   await whenReady(() => {});
   ScrollTrigger.refresh();
-  dock.measure();
+  dock?.measure();
   if (enter && html.classList.contains('is-entering') && !reduced) {
     // we arrive inside the title's colour and pull back out of its letters
-    gsap.set('.svc-hero__copy', { visibility: 'visible', animation: 'none' });
+    gsap.set('.svc-title, .svc-tag', { visibility: 'visible', animation: 'none' });
     zoomOutOf($('.svc-title'));
+    setTimeout(() => $('.svc-title').classList.add('is-typed'), 700);
     new Collaborators($('.svc-tag')).play({ delay: 0.45 });
-    gsap.from('.svc-hero [data-fade]', { opacity: 0, y: 18, duration: 1, ease: 'power3.out', stagger: 0.1, delay: 0.35 });
   } else {
     html.classList.remove('is-entering');
     heroIn();
   }
-  dock.show();
+  dock?.show();
 }
 
 typeOnScroll($('main'));
 fadeOnScroll($('main'));
-gsap.utils.toArray('.svc-points li').forEach((li, i) => {
-  gsap.from(li, { x: 30, opacity: 0, duration: 1, ease: 'power3.out', delay: i * 0.08, scrollTrigger: { trigger: li, start: 'top 90%', once: true } });
-});
+// v3 motion (final.md §4): the slug clapper (not on the hero, which is there at first paint), line rises,
+// the brief button's pull, and the hero film drifting as it scrolls away
+slugClapper($('main'), { skip: '.svc-hero' });
+whenReady(() => riseLines($('main'), '.svc-points li > span:last-child'));
+magnetic();
+parallax([
+  { el: '.svc-hero__media', trigger: '.svc-hero', from: { yPercent: 0 }, to: { yPercent: 12 }, start: 'top top', end: 'bottom top', settle: true },
+  { el: '.ba canvas', trigger: '.ba', from: { scale: 1.08 }, to: { scale: 1 }, start: 'top 90%', end: 'top 40%', settle: true },
+]);
 
 const ba = $('.ba');
 if (ba) initSlider(ba, ba.dataset.src);

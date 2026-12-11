@@ -11,7 +11,8 @@ const store = (k, v) => { try { return v === undefined ? sessionStorage.getItem(
 
 export function initScroll() {
   gsap.registerPlugin(ScrollTrigger, SplitText);
-  const lenis = new Lenis({ lerp: 0.085, wheelMultiplier: 0.9, anchors: false });
+  // v3: a tighter glide (lerp .085 took ~590 ms to settle and read as lag; .12 settles in ~415 ms)
+  const lenis = new Lenis({ lerp: 0.12, wheelMultiplier: 1, anchors: false });
   lenis.on('scroll', ScrollTrigger.update);
   gsap.ticker.add((t) => lenis.raf(t * 1000));
   gsap.ticker.lagSmoothing(0);
@@ -32,12 +33,13 @@ export function autoHideHeader(lenis, { after = 140 } = {}) {
   });
 }
 
-// "Pause motion" (WCAG 2.2.2): stops the sphere turning, the looping films and the grain.
+// "Pause motion" (WCAG 2.2.2): stops the sphere turning, and the looping films.
 // Remembered for the visit. onChange(paused) lets each page stop its own moving parts.
 export function initMotion({ onChange } = {}) {
   const btn = $('#dock-pause');
   const html = document.documentElement;
-  let paused = store('aihi-paused') === '1';
+  // with no pause button on the page, nothing may stay paused from an earlier visit
+  let paused = btn ? store('aihi-paused') === '1' : false;
   function apply() {
     html.classList.toggle('is-paused', paused);
     if (btn) {

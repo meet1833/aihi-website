@@ -11,11 +11,13 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,700..900&family=Baloo+2:wght@600;700&family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,500..800&family=Unbounded:wght@700;800&display=swap">
+  <link rel="preload" as="font" type="font/woff2" href="fonts/HostGrotesk-Latin.woff2" crossorigin>
   <link rel="stylesheet" href="css/site.css">
   <link rel="preload" as="image" href="media/logo-mask.png">
   <!-- The intro plays once per visitor (?intro replays it). Reduced motion, deep links and lite mode skip it.
-       Lite mode (?lite, or Data Saver on) swaps the 3D sphere for a still grid of the films. -->
-  <script>try{var d=document.documentElement,q=new URLSearchParams(location.search),seen=null,rm=matchMedia('(prefers-reduced-motion: reduce)').matches,lite=q.has('lite')||!!(navigator.connection&&navigator.connection.saveData);try{seen=localStorage.getItem('aihi-intro-seen')}catch(x){}if(q.has('intro'))seen=null;d.classList.add('js');if(rm)d.classList.add('rm');if(lite)d.classList.add('lite');d.classList.add((seen||rm||lite||location.hash)?'no-intro':'is-intro')}catch(e){}</script>
+       Lite mode (?lite, or Data Saver on) swaps the 3D sphere for a still grid of the films.
+       Quality tier (?tier=low|high to test): phones and small machines get tier-low (no live blur, DPR 1). -->
+  <script>try{var d=document.documentElement,q=new URLSearchParams(location.search),seen=null,rm=matchMedia('(prefers-reduced-motion: reduce)').matches,lite=q.has('lite')||!!(navigator.connection&&navigator.connection.saveData);try{seen=localStorage.getItem('aihi-intro-seen')}catch(x){}if(q.has('intro'))seen=null;d.classList.add('js');var t=q.get('tier'),low=t?t==='low':(matchMedia('(pointer: coarse)').matches||(navigator.hardwareConcurrency||8)<=4||(navigator.deviceMemory||8)<=4);d.classList.add(low?'tier-low':'tier-high');if(rm)d.classList.add('rm');if(lite)d.classList.add('lite');d.classList.add((seen||rm||lite||location.hash)?'no-intro':'is-intro')}catch(e){}</script>
   <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js", "lenis": "./vendor/lenis.mjs" } }</script>
   <script src="vendor/gsap.min.js"></script>
   <script src="vendor/ScrollTrigger.min.js"></script>
@@ -28,7 +30,6 @@
 <body class="home">
   <canvas id="stage" aria-hidden="true"></canvas>
   <canvas id="climb" aria-hidden="true"></canvas>
-  <div class="grain" aria-hidden="true"></div>
   <div class="letterbox letterbox--t" aria-hidden="true"></div>
   <div class="letterbox letterbox--b" aria-hidden="true"></div>
   <button class="btn glass skip-intro" type="button" id="skip-intro" hidden>Skip intro</button>
@@ -41,8 +42,8 @@
     <div class="work-tools" id="work-tools" role="group" aria-label="Browse the films" data-ui>
       <div class="work-tools__chips" id="work-filter"></div>
       <div class="work-tools__look">
-        <button class="look-btn glass" type="button" data-look="-1" aria-label="Look left">◀</button>
-        <button class="look-btn glass" type="button" data-look="1" aria-label="Look right">▶</button>
+        <button class="look-btn smoke" type="button" data-look="-1" aria-label="Look left"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M9 2.5L4.5 7 9 11.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button class="look-btn smoke" type="button" data-look="1" aria-label="Look right"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M5 2.5L9.5 7 5 11.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
     </div>
   </header>
@@ -53,7 +54,7 @@
       <h1 class="sr-only">AIHI Studios — AI and hybrid films, made in India</h1>
       <div class="globe__pin">
         <div class="globe__grid" id="work-grid" hidden></div>
-        <div class="globe__caption glass" id="globe-caption" data-ui>
+        <div class="globe__caption smoke" id="globe-caption" data-ui>
           <p class="slug mono"><b>SC 01</b> The work</p>
           <h2 id="work-title" data-type data-type-manual>A tea stall in the rain. A tiger in the ghats. A man among the stars.</h2>
           <p class="globe__how" id="globe-how" data-type data-type-manual>Every one written, built and finished by our team. Drag to look · Tap a film · Scroll for the rest ↓</p>
@@ -69,24 +70,22 @@
     <!-- SC 02 · Worlds -->
     <section class="wwd" id="worlds" data-scene="Worlds" data-cue="Pick a world" aria-labelledby="wwd-title">
       <div class="wwd__pin">
-        <div class="wwd__bg" id="wwd-bg" aria-hidden="true"></div>
         <div class="wwd__head">
           <h2 class="slug mono" id="wwd-title"><b>SC 02</b> Pick a world</h2>
-          <p class="wwd__hint mono">Scroll to turn<br>Tap to enter</p>
         </div>
         <div class="drum"><ul class="drum__list" id="drum"></ul></div>
-        <div class="drum__meta" aria-live="polite"><span class="drum__tag" id="drum-tag"></span><span class="drum__count mono" id="drum-count"></span></div>
+        <div class="drum__meta" aria-live="polite"><span class="drum__tag" id="drum-tag"></span><span class="drum__count mono" id="drum-count"></span><span class="drum__hint mono"><span>Scroll to turn · Tap to enter</span></span></div>
       </div>
     </section>
 
     <!-- SC 03 · The craft -->
     <section class="section" id="craft" data-scene="The craft">
       <p class="slug mono"><b>SC 03</b> The craft</p>
-      <h2 class="h2" data-type>We’re karigars,<br>not <em>prompt-typists.</em></h2>
+      <h2 class="h2" data-type>We’re karigars,<br>not&nbsp;<em>prompt-typists.</em></h2>
       <div class="steps">
-        <article class="step glass"><span class="step__n mono">01</span><h3>Katha<small>the story</small></h3><p>Every film starts on paper: a script, a board, and a reason the audience should care — before a single frame is generated.</p></article>
-        <article class="step glass"><span class="step__n mono">02</span><h3>Frames<small>the look</small></h3><p>You approve the cast, the world and the key frames first. No surprises in the edit.</p></article>
-        <article class="step glass"><span class="step__n mono">03</span><h3>Film<small>the finish</small></h3><p>We shoot what must be real, generate the rest, then cut, score, grade and deliver every format you need.</p></article>
+        <article class="step"><span class="step__n mono">01</span><h3>Katha<small>the story</small></h3><p>Every film starts on paper: a script, a board, and a reason the audience should care — before a single frame is generated.</p></article>
+        <article class="step"><span class="step__n mono">02</span><h3>Frames<small>the look</small></h3><p>You approve the cast, the world and the key frames first. No surprises in the edit.</p></article>
+        <article class="step"><span class="step__n mono">03</span><h3>Film<small>the finish</small></h3><p>We shoot what must be real, generate the rest, then cut, score, grade and deliver every format you need.</p></article>
       </div>
       <p class="note">On AI and rights: we only use faces, voices and brand assets we have permission for, and we will always tell you which parts of a film were shot and which were generated.</p>
 
@@ -94,10 +93,10 @@
         <p class="slug mono"><b>Proof</b> Real or imagined · drag the line</p>
         <div class="ba" data-src="media/hybrid-pair-placeholder.mp4">
           <canvas aria-hidden="true"></canvas>
-          <span class="ba__tag ba__tag--l glass mono">Shot on the day</span>
-          <span class="ba__tag ba__tag--r glass mono">Hybrid · with AI</span>
+          <span class="ba__tag ba__tag--l smoke mono">Shot on the day</span>
+          <span class="ba__tag ba__tag--r smoke mono">Hybrid · with AI</span>
           <div class="ba__line"></div>
-          <div class="ba__knob glass"><svg viewBox="0 0 26 26" aria-hidden="true"><path d="M10 7l-6 6 6 6M16 7l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+          <div class="ba__knob"><svg viewBox="0 0 26 26" aria-hidden="true"><path d="M10 7l-6 6 6 6M16 7l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
           <input type="range" min="0" max="1000" value="500" aria-label="Before and after: drag right to reveal the original footage">
         </div>
         <!-- TODO(owner): replace the placeholder with a real original + hybrid pair, stacked (original on top). -->
@@ -106,7 +105,7 @@
 
       <div class="clients">
         <p class="slug mono">Films for</p>
-        <ul id="clients-list"></ul>
+        <div id="clients-list"></div>
       </div>
     </section>
 
@@ -119,12 +118,13 @@
           <p class="contact__lede">Or just the problem. We’ll find the story in it.</p>
           <p class="contact__reply" id="reply-promise"></p>
           <div class="contact__alt">
-            <a class="btn glass" id="wa-link" href="#" target="_blank" rel="noopener">WhatsApp us</a>
-            <a class="btn glass" id="mail-link" href="#">Email us</a>
+            <a class="btn btn--line" id="wa-link" href="#" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5a6.5 6.5 0 0 0-5.6 9.8L1.5 14.5l3.3-.9A6.5 6.5 0 1 0 8 1.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>WhatsApp us</a>
+            <a class="btn btn--line" id="mail-link" href="#"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="3" width="13" height="10" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2 4l6 5 6-5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>Email us</a>
+            <button class="btn btn--line" type="button" data-reel><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.5l9 5.5-9 5.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>Watch the reel</button>
           </div>
           <div class="sign"><p class="deva" lang="hi">कहानी आपकी, दुनिया हम बनाएँगे।</p><small>Your story. We’ll build its world.</small></div>
         </div>
-        <form class="form glass" id="brief" novalidate>
+        <form class="form" id="brief" novalidate>
           <div class="row2">
             <div class="field"><label for="f-name">Your name</label><input id="f-name" name="name" autocomplete="name" required></div>
             <div class="field"><label for="f-company">Brand or company</label><input id="f-company" name="company" autocomplete="organization" required></div>
@@ -140,7 +140,7 @@
           <input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
           <div class="form__foot">
             <small id="form-status" role="status">Takes under a minute.</small>
-            <button class="btn btn--solid" type="submit">Send the brief</button>
+            <button class="btn btn--solid" type="submit" data-magnetic>Send the brief <span class="arrow" aria-hidden="true">→</span></button>
           </div>
         </form>
       </div>
@@ -149,25 +149,17 @@
 
   <footer class="foot"><span>© 2026 AIHI Studios · Stories made in India</span><a href="#top">Back to the start</a></footer>
 
-  <nav class="dock glass" id="dock" aria-label="Scenes">
-    <button class="dock__play" type="button" data-reel aria-label="Play the showreel, 60 seconds"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 1l11 6-11 6z" fill="currentColor"/></svg><span class="dock__play-label">Showreel</span><small class="dock__play-len">60s</small></button>
-    <div class="dock__track">
-      <div class="dock__meta"><span class="dock__sc mono" id="dock-sc">SC 01</span><span class="dock__name" id="dock-name">The work</span><span class="dock__next" id="dock-next">1/4 · Next: Pick a world</span></div>
-      <div class="dock__bar" id="dock-bar"><div class="dock__fill" id="dock-fill"></div></div>
-    </div>
-    <button class="dock__pause" type="button" id="dock-pause" aria-pressed="false" aria-label="Pause motion" title="Pause motion"><svg viewBox="0 0 14 14" aria-hidden="true"><path class="i-pause" d="M3.5 2h2.4v10H3.5zM8.1 2h2.4v10H8.1z" fill="currentColor"/><path class="i-play" d="M3.5 1.6l8.5 5.4-8.5 5.4z" fill="currentColor"/></svg></button>
-    <a class="dock__cta" href="#contact" data-to="#contact"><span class="dock__cta-long">Send a brief</span><span class="dock__cta-short">Brief</span></a>
-  </nav>
   <button class="cue glass" type="button" id="cue" hidden data-ui></button>
 
-  <div class="hover-tag glass" id="hover-tag" aria-hidden="true"></div>
+  <div class="hover-tag" id="hover-tag" aria-hidden="true"></div>
+  <div class="client-still" id="client-still" aria-hidden="true"></div>
 
   <dialog class="reel" id="reel" aria-label="Showreel">
     <div class="reel__bar"><span class="reel__title" id="reel-title">Showreel · 60s</span><button class="btn glass" type="button" data-reel-close>Close</button></div>
     <video id="reel-video" controls playsinline preload="none" poster="media/reel-poster.jpg"></video>
     <div class="reel__actions">
       <a class="btn btn--solid" id="reel-brief" href="./#contact">Brief us on something like this</a>
-      <a class="btn glass" id="reel-wa" href="#" target="_blank" rel="noopener">WhatsApp us</a>
+      <a class="btn btn--line" id="reel-wa" href="#" target="_blank" rel="noopener">WhatsApp us</a>
     </div>
   </dialog>
 

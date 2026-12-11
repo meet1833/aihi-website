@@ -4,6 +4,13 @@
 // Phase 3 (scroll): the camera moves inside the sphere; drag to look around.
 // v2: inside, scrolling dollies the camera forward through the films (state.dolly), tiles can be
 // dimmed by a filter (setFilter), and motion can be paused (state.paused).
+// v3 (Rawan role team, llm-council/data/claude-council/aihi-site-v3-roles/final.md):
+//  - no MSAA and a lower pixel ratio (the films are 480×270 cells, so more pixels only upsample);
+//  - each tile is drawn in one pass, not two (forceSinglePass: from inside every visible tile is a back face);
+//  - it draws on demand: every frame while something moves, otherwise at 30 fps for the slow spin;
+//  - it runs on GSAP's ticker, after Lenis and ScrollTrigger, so scroll and dolly land in the same frame;
+//  - a frame-time governor steps the pixel ratio down (and back up) if frames run late;
+//  - the room leans a little toward the mouse, and a drag keeps gliding when you let go.
 // Sphere layout and tile maths adapted from Atelier UI's SphereGallery (MIT, whatisjery).
 import * as THREE from 'three';
 import { url } from './base.js';
@@ -15,6 +22,7 @@ const ROWS = 9;
 const COLUMNS = 12;
 const LAT_RANGE = THREE.MathUtils.degToRad(80);
 const CAM_OUT = 4.3;
+const IDLE_MS = 1000 / 30;    // the slow auto-spin needs no more than 30 frames a second
 
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 const smooth = (x) => x * x * (3 - 2 * x);
@@ -24,7 +32,6 @@ const vertexShader = /* glsl */ `
   uniform float uCurve, uLat, uRadius;
   uniform vec2 uSpan, uFlat;
   varying vec2 vUv;
-  varying float vFacing;
   void main() {
     vUv = uv;
     float lonOff = (uv.x - 0.5) * uSpan.x;
@@ -66,29 +73,37 @@ const fragmentShader = /* glsl */ `
     vec2 c = uv - 0.5;
     if (uAspect < ${CELL_ASPECT.toFixed(4)}) c.x *= uAspect / ${CELL_ASPECT.toFixed(4)};
     else c.y *= ${CELL_ASPECT.toFixed(4)} / uAspect;
+    // hover: the film inside the frame eases in a touch, like a lens pushing in
+    c *= 1.0 - uHover * 0.06;
     vec2 cuv = clamp(c + 0.5, 0.004, 0.996);
     vec3 col = texture2D(uMap, uCell.xy + cuv * uCell.zw).rgb;
 
-    col *= 1.0 + uHover * 0.18;
+    col *= 1.0 + uHover * 0.14;
     // filtered out: sink into the dark, drained of most of its colour
     col = mix(col, vec3(dot(col, vec3(0.299, 0.587, 0.114))), uDim * 0.7) * mix(1.0, 0.2, uDim);
     if (!gl_FrontFacing) col *= mix(1.0, 0.22, uBack);
+    // a thin paper rim lights up on the hovered film
+    float rim = smoothstep(-0.018, -0.004, d) * uHover;
+    col = mix(col, vec3(0.953, 0.929, 0.886), rim * 0.85);
     // pixels pass straight through: no colour-space conversion, so the films keep their own grade
     gl_FragColor = vec4(col, a * uOpacity);
   }
 `;
 
 export class Stage {
-  constructor(canvas, { mobile = false, onTileClick, onTileHover } = {}) {
+  constructor(canvas, { mobile = false, low = false, onTileClick, onTileHover } = {}) {
     this.canvas = canvas;
     this.mobile = mobile;
     this.onTileClick = onTileClick;
     this.onTileHover = onTileHover;
     this.reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
 
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     this.renderer.setClearColor('#0c0b09', 1);
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.25 : 1.6));
+    this.dprMax = Math.min(devicePixelRatio, mobile || low ? 1 : 1.25);
+    this.dpr = this.dprMax;
+    this.renderer.setPixelRatio(this.dpr);
     this.renderer.autoClear = false;
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.stop(); this.lost = true; this.onLost?.(); });
 
@@ -103,9 +118,25 @@ export class Stage {
       spin: 0, tilt: 0, targetSpin: 0, targetTilt: 0,
       time: 0,
       fovBoost: 0,    // extra lens width while the intro flies us in; eases to 0
-      dolly: 0,       // 0 centre of the sphere, 1 pushed forward through the films (scroll in SC 01)
+      dolly: 0,       // (v2, unused)
+      dive: 0,        // 0 centre of the sphere, 1 flown into the film nearest the middle of the view (scroll in SC 01)
       paused: false,  // "Pause motion": no auto-rotation
+      lookX: 0, lookY: 0, lookTX: 0, lookTY: 0, // the room leans a little toward the mouse (desktop)
     };
+    // scratch objects: the frame loop allocates nothing
+    this._q = new THREE.Quaternion();
+    this._qs = new THREE.Quaternion();
+    this._qt = new THREE.Quaternion();
+    this._v = new THREE.Vector3();
+    this._p = new THREE.Vector3();
+    this._e = new THREE.Euler(0, 0, 0, 'XYZ');
+    this._qc = new THREE.Quaternion();
+    this._m4 = new THREE.Matrix4();
+    this._up = new THREE.Vector3();
+    this._o = new THREE.Vector3();
+    this.diveTarget = null;
+    this.lastDraw = 0;
+    this.prev = { dive: -1, reveal: -1, fov: -1 };
 
     this.loadAtlas();
     this.buildTiles();
@@ -115,11 +146,12 @@ export class Stage {
     this.last = performance.now();
     this.running = false;
     this.visible = true;
+    this.gov = { n: 0, slow: 0, good: 0, ref: 0, warm: [] };
   }
 
   // ---------- atlas: poster first, the video once it really plays ----------
   loadAtlas() {
-    const poster = new THREE.TextureLoader().load(url('media/atlas-poster.jpg'));
+    const poster = new THREE.TextureLoader().load(url('media/atlas-poster.jpg'), () => { this.newFrame = true; });
     poster.colorSpace = THREE.NoColorSpace;
     poster.minFilter = THREE.LinearFilter;
     poster.generateMipmaps = false;
@@ -143,6 +175,11 @@ export class Stage {
       this.videoTex = t;
       this.map.value = t;
       this.warm = Math.max(this.warm || 0, 2); // upload the films now, not at the first real frame
+      // draw when the film has a new frame (25 fps), not on every display refresh
+      if (v.requestVideoFrameCallback) {
+        const onFrame = () => { this.newFrame = true; v.requestVideoFrameCallback(onFrame); };
+        v.requestVideoFrameCallback(onFrame);
+      }
     }, { once: true });
   }
 
@@ -183,8 +220,10 @@ export class Stage {
         vertexShader,
         fragmentShader,
         transparent: true,
+        // double-sided but in one pass, not three.js's default two (from inside, every visible tile is a back face)
         side: THREE.DoubleSide,
-        depthWrite: true,
+        forceSinglePass: true,
+        depthWrite: false,
         uniforms: {
           uMap: this.map,
           uCell: { value: new THREE.Vector4(cx / ATLAS, 1 - (cy + 1) / ATLAS, 1 / ATLAS, 1 / ATLAS) },
@@ -210,11 +249,11 @@ export class Stage {
     this.perRow = Math.ceil(this.meshes.length / 3);
   }
 
-  // ---------- pointer: drag to spin, tap to open ----------
+  // ---------- pointer: drag to spin (it glides on when let go), tap to open, the room leans to the mouse ----------
   bindPointer() {
     const ray = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
-    const drag = { on: false, x: 0, y: 0, spin: 0, tilt: 0, moved: false, touch: false, t: 0 };
+    const drag = { on: false, x: 0, y: 0, spin: 0, tilt: 0, moved: false, touch: false, t: 0, vx: 0, lx: 0, lt: 0 };
     this.hovered = null;
 
     const pick = (e) => {
@@ -224,11 +263,12 @@ export class Stage {
       return hit ? hit.object : null;
     };
     // locked while the intro plays, so the tap that skips it doesn't also open a film
-    const interactive = () => this.visible && !this.locked && this.state.morph > 0.98;
+    const interactive = () => this.visible && !this.locked && this.state.morph > 0.98 && this.state.dive < 0.02;
 
     addEventListener('pointerdown', (e) => {
       if (!interactive() || e.target.closest('a,button,input,select,textarea,dialog,.ticket,[data-ui],.dock,.film-list')) return;
-      Object.assign(drag, { on: true, x: e.clientX, y: e.clientY, spin: this.state.targetSpin, tilt: this.state.targetTilt, moved: false, touch: e.pointerType === 'touch', t: performance.now() });
+      const now = performance.now();
+      Object.assign(drag, { on: true, x: e.clientX, y: e.clientY, spin: this.state.targetSpin, tilt: this.state.targetTilt, moved: false, touch: e.pointerType === 'touch', t: now, vx: 0, lx: e.clientX, lt: now });
       this.onPointer?.(e);
     });
     addEventListener('pointermove', (e) => {
@@ -240,21 +280,43 @@ export class Stage {
         this.state.targetSpin = drag.spin + dir * (dx / innerWidth) * Math.PI * 1.4;
         // on phones vertical swipes scroll the page, so only sideways drags look around
         if (!drag.touch) this.state.targetTilt = THREE.MathUtils.clamp(drag.tilt + dir * (dy / innerHeight) * 1.2, -0.6, 0.6);
+        // release speed, for the glide (px per ms, smoothed)
+        const now = performance.now();
+        const dt = Math.max(1, now - drag.lt);
+        drag.vx = drag.vx * 0.6 + ((e.clientX - drag.lx) / dt) * 0.4;
+        drag.lx = e.clientX;
+        drag.lt = now;
+      } else if (this.fine && !this.reduced && e.pointerType !== 'touch') {
+        this.state.lookTX = (e.clientX / innerWidth - 0.5);
+        this.state.lookTY = (e.clientY / innerHeight - 0.5);
       }
       if (!interactive() || e.pointerType === 'touch') { this.setHover(null); return; }
-      this.setHover(pick(e), e);
+      if (!drag.moved) this.setHover(pick(e), e);
     });
-    addEventListener('pointercancel', () => { if (drag.on && drag.moved) this.onDragEnd?.(); drag.on = false; });
+    const release = () => {
+      const was = drag.on && drag.moved;
+      drag.on = false;
+      if (!was) return;
+      // keep gliding in the direction of the throw, then settle (the spin damps toward the new target)
+      if (!this.reduced && performance.now() - drag.lt < 80) {
+        const dir = this.state.inside > 0.5 ? -1 : 1;
+        const glidePx = THREE.MathUtils.clamp(drag.vx * 170, -520, 520); // where the throw would carry on to
+        this.state.targetSpin += dir * (glidePx / innerWidth) * Math.PI * 1.4;
+      }
+      this.onDragEnd?.();
+    };
+    addEventListener('pointercancel', release);
     addEventListener('pointerup', (e) => {
       const was = drag.on;
-      drag.on = false;
-      if (was && drag.moved) this.onDragEnd?.();
-      if (!was || drag.moved || !interactive()) return;
+      const moved = drag.moved;
+      release();
+      if (!was || moved || !interactive()) return;
       // a tap on a phone is short and still: under 10 px and 250 ms
       if (drag.touch && performance.now() - drag.t > 250) return;
       const m = pick(e);
       if (m) this.onTileClick?.(m.userData.cell);
     });
+    document.addEventListener('pointerleave', () => { this.state.lookTX = 0; this.state.lookTY = 0; });
     this.dragging = () => drag.on && drag.moved;
   }
 
@@ -271,6 +333,7 @@ export class Stage {
   resize() {
     const w = innerWidth;
     const h = innerHeight;
+    this.renderer.setPixelRatio(this.dpr);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -280,6 +343,7 @@ export class Stage {
     this.reelH = Math.min(visH * 0.24, (visW * 0.62) / CELL_ASPECT);
     this.reelGap = this.reelH * 0.12;
     this.globeR = Math.min(visH * 0.36, visW * 0.4);
+    this.busyUntil = performance.now() + 200;
     this.render();
   }
 
@@ -288,6 +352,7 @@ export class Stage {
     this.state.inside = clamp01(inside);
   }
 
+  // returns true while anything is still on its way somewhere (so the next frame must be drawn)
   layout(dt) {
     const s = this.state;
     const tileH = this.reelH;
@@ -295,57 +360,115 @@ export class Stage {
     const pitch = tileW + this.reelGap;
     const rowLen = this.perRow * pitch;
     const speed = this.reduced ? 0 : tileW * 0.07; // slow, left to right
+    const D = THREE.MathUtils.damp;
     s.time += dt;
+    let busy = false;
 
     // spin: gentle auto-rotation on the globe, damped toward drag target
-    if (!this.reduced && !s.paused && s.morph > 0.5) s.targetSpin += dt * 0.05 * (1 - s.inside * 0.6);
-    s.spin = THREE.MathUtils.damp(s.spin, s.targetSpin, 6, dt);
-    s.tilt = THREE.MathUtils.damp(s.tilt, s.targetTilt + 0.18 * (1 - s.inside), 6, dt);
-    const qSpin = new THREE.Quaternion().setFromEuler(new THREE.Euler(s.tilt, s.spin, 0, 'XYZ'));
+    const diving = s.dive > 0.0005 && !this.reduced;
+    if (!this.reduced && !s.paused && s.morph > 0.5 && !diving) s.targetSpin += dt * 0.05 * (1 - s.inside * 0.6);
+    s.spin = D(s.spin, s.targetSpin, 6, dt);
+    const tiltT = s.targetTilt + 0.18 * (1 - s.inside);
+    s.tilt = D(s.tilt, tiltT, 6, dt);
+    // the room leans toward the mouse: about ±1.7° across, ±1.1° up and down
+    const ltx = diving ? 0 : s.lookTX * 0.06;
+    const lty = diving ? 0 : s.lookTY * 0.04;
+    s.lookX = D(s.lookX, ltx, 4, dt);
+    s.lookY = D(s.lookY, lty, 4, dt);
+    if (Math.abs(s.targetSpin - s.spin) > 0.006 || Math.abs(tiltT - s.tilt) > 0.001
+      || Math.abs(ltx - s.lookX) > 0.0005 || Math.abs(lty - s.lookY) > 0.0005) busy = true;
+    const qSpin = this._q.setFromEuler(this._e.set(s.tilt + s.lookY, s.spin + s.lookX, 0, 'XYZ'));
 
     // camera: outside -> centre of the sphere
     const e = easeInOut(s.inside);
     const R = this.globeR;
-    // scroll in SC 01 pushes the camera forward through the films ahead, lens narrowing a little
-    const dolly = s.dolly * e;
-    this.camera.position.z = THREE.MathUtils.lerp(CAM_OUT, 0.0001, e) - dolly * R * 0.62;
-    this.camera.fov = THREE.MathUtils.lerp(35, 78, e) + s.fovBoost - dolly * 12;
-    this.camera.updateProjectionMatrix();
+    // scroll in SC 01: the camera turns to the film nearest the middle of the view and flies into it,
+    // the lens narrowing as it goes, until that film fills the screen
+    const dv = diving ? s.dive * e : 0;
+    const fov = THREE.MathUtils.lerp(35, 78, e) + s.fovBoost - smooth(clamp01(dv)) * 30;
+    if (fov !== this.prev.fov) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); this.prev.fov = fov; busy = true; }
+    if (s.dive !== this.prev.dive || s.reveal !== this.prev.reveal) { this.prev.dive = s.dive; this.prev.reveal = s.reveal; busy = true; }
+    if (dv > 0) { if (!this.diveTarget) { this.diveTarget = this.nearestAhead(); this.setHover(null); } } else this.diveTarget = null;
+    const target = this.diveTarget;
+    const others = target ? smooth(clamp01(dv * 1.6)) * 0.85 : 0; // the rest of the room dims as we go in
 
-    const pos = new THREE.Vector3();
-    const q = new THREE.Quaternion();
+    const pos = this._p;
+    const q = this._qt;
     for (const m of this.meshes) {
       const d = m.userData;
-      // reel pose
-      const rowY = (1 - d.row) * (tileH + this.reelGap);
-      const offset = d.row * pitch * 0.37;
-      let x = (d.slot * pitch + offset + s.time * speed * (1 + d.row * 0.18)) % rowLen;
-      x = x - rowLen / 2;
-      // globe pose
-      const sphereQ = qSpin.clone().multiply(d.q);
-      const spherePos = d.normal.clone().applyQuaternion(qSpin).multiplyScalar(R);
-
       const t = smooth(clamp01((s.morph * 1.45 - d.delay) / 1.0));
-      pos.set(x, rowY, 0).lerp(spherePos, t);
-      // arc toward the camera while flying so tiles don't cut through each other
-      pos.z += Math.sin(t * Math.PI) * R * 0.9;
-      q.identity().slerp(sphereQ, t);
-      m.position.copy(pos);
-      m.quaternion.copy(q);
-
       const u = m.material.uniforms;
+      if (t >= 1) {
+        // on the sphere (always, after the intro): one rotation for the whole room
+        m.position.copy(d.normal).applyQuaternion(qSpin).multiplyScalar(R);
+        m.quaternion.copy(qSpin).multiply(d.q);
+        u.uFlat.value.set(d.size.x * R, d.size.y * R);
+        u.uAspect.value = d.size.x / d.size.y;
+        u.uRound.value = 0.035;
+      } else {
+        // reel pose → globe pose (kept for the reel phase, which the current intro skips)
+        const rowY = (1 - d.row) * (tileH + this.reelGap);
+        const offset = d.row * pitch * 0.37;
+        let x = (d.slot * pitch + offset + s.time * speed * (1 + d.row * 0.18)) % rowLen;
+        x = x - rowLen / 2;
+        const sphereQ = this._qs.copy(qSpin).multiply(d.q);
+        const spherePos = this._v.copy(d.normal).applyQuaternion(qSpin).multiplyScalar(R);
+        pos.set(x, rowY, 0).lerp(spherePos, t);
+        pos.z += Math.sin(t * Math.PI) * R * 0.9;
+        q.identity().slerp(sphereQ, t);
+        m.position.copy(pos);
+        m.quaternion.copy(q);
+        u.uFlat.value.set(THREE.MathUtils.lerp(tileW, d.size.x * R, t), THREE.MathUtils.lerp(tileH, d.size.y * R, t));
+        u.uAspect.value = THREE.MathUtils.lerp(CELL_ASPECT, d.size.x / d.size.y, t);
+        u.uRound.value = THREE.MathUtils.lerp(0.06, 0.035, t);
+        busy = true;
+      }
       u.uCurve.value = t;
       u.uRadius.value = R;
-      u.uFlat.value.set(THREE.MathUtils.lerp(tileW, d.size.x * R, t), THREE.MathUtils.lerp(tileH, d.size.y * R, t));
-      u.uAspect.value = THREE.MathUtils.lerp(CELL_ASPECT, d.size.x / d.size.y, t);
       u.uBack.value = 1 - e;
-      u.uRound.value = THREE.MathUtils.lerp(0.06, 0.035, t);
-      d.hover = THREE.MathUtils.damp(d.hover, this.hovered === m ? 1 : 0, 10, dt);
+      const hT = this.hovered === m ? 1 : 0;
+      d.hover = D(d.hover, hT, 10, dt);
+      if (Math.abs(d.hover - hT) > 0.002) busy = true;
       u.uHover.value = d.hover * (1 - d.dim);
-      d.dim = THREE.MathUtils.damp(d.dim, d.dimT, 7, dt);
-      u.uDim.value = d.dim;
+      d.dim = D(d.dim, d.dimT, 7, dt);
+      if (Math.abs(d.dim - d.dimT) > 0.002) busy = true;
+      u.uDim.value = m === target ? d.dim : Math.max(d.dim, others);
       u.uOpacity.value = s.reveal;
     }
+
+    const cam = this.camera;
+    if (target) {
+      const dir = this._v.copy(target.position).normalize();
+      // look straight at the film with its own "up" as up, so it lands level, never rolled
+      this._up.set(0, 1, 0).applyQuaternion(target.quaternion);
+      this._qc.setFromRotationMatrix(this._m4.lookAt(this._o.set(0, 0, 0), dir, this._up));
+      cam.quaternion.identity().slerp(this._qc, smooth(clamp01(dv / 0.4)));
+      // stand where the film covers the whole screen (a little closer, so its edges leave the frame)
+      const tanV = Math.tan(THREE.MathUtils.degToRad(fov / 2));
+      const f = target.material.uniforms.uFlat.value;
+      // landscape screens: the film covers the frame; portrait (phones): it spans the width, so it isn't cropped to mush
+      const byH = f.y / 2 / tanV;
+      const byW = f.x / 2 / (tanV * cam.aspect);
+      const fill = cam.aspect < 1 ? Math.max(byH, byW) * 0.96 : Math.min(byH, byW) * 0.82;
+      cam.position.copy(dir).multiplyScalar(Math.max(0, R - fill) * easeInOut(clamp01(dv)));
+    } else {
+      cam.quaternion.identity();
+      cam.position.set(0, 0, THREE.MathUtils.lerp(CAM_OUT, 0.0001, e));
+    }
+    return busy;
+  }
+
+  // the lit film closest to straight ahead
+  nearestAhead() {
+    let best = null;
+    let bd = -2;
+    for (const m of this.meshes) {
+      if (m.userData.dimT) continue;
+      const l = m.position.length() || 1;
+      const dot = -m.position.z / l;
+      if (dot > bd) { bd = dot; best = m; }
+    }
+    return best;
   }
 
   // ---------- filter and look buttons ----------
@@ -382,6 +505,7 @@ export class Stage {
     }
     this.blank = false;
     this.renderer.clear();
+    this.draws = (this.draws || 0) + 1;
     if (this.state.reveal > 0.001 || this.warm) {
       this.renderer.render(this.scene, this.camera);
       if (this.warm) this.warm--;
@@ -390,27 +514,81 @@ export class Stage {
       this.renderer.clearDepth();
       this.renderer.render(this.intro.scene, this.intro.camera);
     }
+    this.lastDraw = performance.now();
   }
+
+  // ---------- frame-time governor: fewer pixels if frames run late, more again once it's easy ----------
+  govern(dtMs, now) {
+    const g = this.gov;
+    if (document.hidden || dtMs > 250 || now - this.startedAt < 2000) return;
+    if (!g.ref) {
+      g.warm.push(dtMs);
+      if (g.warm.length >= 40) { const s = g.warm.sort((a, b) => a - b); g.ref = Math.min(s[s.length >> 1], 16.7); }
+      return;
+    }
+    g.n++;
+    if (dtMs > g.ref * 1.5) g.slow++;
+    if (g.n < 120) return;
+    const bad = g.slow / g.n;
+    g.n = 0; g.slow = 0;
+    const steps = [...new Set([this.dprMax, Math.min(this.dprMax, 1), Math.min(this.dprMax, 0.85)])];
+    let i = steps.findIndex((x) => x <= this.dpr + 1e-3);
+    if (i < 0) i = steps.length - 1;
+    // a step reallocates the canvas, so never in the middle of a drag or a scroll
+    const still = !this.dragging() && now - (this.lastScroll || 0) > 400;
+    if (bad > 0.1) {
+      g.good = 0;
+      if (!still) return;
+      if (i < steps.length - 1) this.setDpr(steps[i + 1]);
+      else if (!g.floor) { g.floor = true; this.onFloor?.(); } // lowest pixel ratio and still slow: the page sheds its blur
+    } else if (bad < 0.01 && i > 0 && ++g.good >= 3 && still) { g.good = 0; this.setDpr(steps[i - 1]); }
+  }
+
+  setDpr(d) {
+    if (Math.abs(d - this.dpr) < 1e-3) return;
+    this.dpr = d;
+    this.resize();
+  }
+
+  // GSAP's ticker calls this after Lenis and ScrollTrigger, so the dolly and the scroll share a frame
+  tick = (time, deltaMs) => {
+    if (!this.running || this.held) return; // held: the showreel is open on top
+    const now = performance.now();
+    const dtMs = deltaMs ?? now - this.last;
+    this.last = now;
+    const dt = Math.min(dtMs / 1000, 0.05);
+    if (this.hidden) { this.state.time += dt; return; } // nothing to lay out while it can't be seen
+    const busy = this.layout(dt) || this.dragging() || !!this.warm || !!this.intro || now < (this.busyUntil || 0);
+    if (busy) {
+      this.render();
+      this.newFrame = false;
+      this.govern(dtMs, now);
+    } else {
+      // resting: the slow spin and the films' own frames, at up to 30 fps; nothing at all when paused and still
+      const drifting = !this.reduced && !this.state.paused;
+      const since = now - this.lastDraw;
+      if ((drifting && since >= IDLE_MS - 2) || (this.newFrame && since >= IDLE_MS / 2)) {
+        this.render();
+        this.newFrame = false;
+      }
+    }
+  };
 
   start() {
     if (this.running) return;
     this.running = true;
-    const tick = () => {
-      if (!this.running) return;
-      const now = performance.now();
-      const dt = Math.min((now - this.last) / 1000, 0.05);
-      this.last = now;
-      if (this.hidden) this.state.time += dt; // nothing to lay out while it can't be seen
-      else this.layout(dt);
-      this.render();
-      this.raf = requestAnimationFrame(tick);
-    };
     this.last = performance.now();
-    tick();
+    this.startedAt ??= this.last;
+    if (window.gsap) gsap.ticker.add(this.tick);
+    else {
+      const loop = () => { if (!this.running) return; this.tick(); this.raf = requestAnimationFrame(loop); };
+      loop();
+    }
   }
 
   stop() {
     this.running = false;
+    if (window.gsap) gsap.ticker.remove(this.tick);
     cancelAnimationFrame(this.raf);
   }
 

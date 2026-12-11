@@ -4,6 +4,7 @@
 // - the right side says where you are and what's next ("1/4 · Next: Pick a world"), not a running timecode
 // - each tick carries its scene's name (on hover and focus, and flashed once when the dock arrives)
 // - PageDown / PageUp jump between scenes; every jump is reported (the landing cue listens)
+import { roll } from './motion.js';
 const pad = (n) => String(n).padStart(2, '0');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -84,10 +85,17 @@ export function initDock({ lenis, label, onJump } = {}) {
     if (y >= max - 2) idx = n - 1;
     if (idx === current) return;
     current = idx;
-    sc.textContent = label ? label(idx) : `SC ${pad(idx + 1)}`;
+    if (label) sc.textContent = label(idx);
+    else {
+      if (!sc.querySelector('.roll-n')) sc.innerHTML = 'SC <span class="roll-n"></span>';
+      roll(sc.querySelector('.roll-n'), pad(idx + 1));
+    }
     name.textContent = scenes[idx]?.dataset.scene || '';
     if (next) next.textContent = `${idx + 1}/${n}${idx < n - 1 ? ` · Next: ${title(scenes[idx + 1])}` : ''}`;
     ticks.forEach((t, i) => { t.classList.toggle('is-on', i === idx); t.classList.toggle('is-past', i < idx); });
+    // the new scene's tick pulses once
+    const on = ticks[idx];
+    if (on && !reduced) { on.classList.remove('is-pulse'); void on.offsetWidth; on.classList.add('is-pulse'); }
   }
 
   // when the dock first arrives, each scene's name lights up in turn (Work → Worlds → Craft → Your story)

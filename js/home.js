@@ -13,6 +13,7 @@ import { initSlider } from './slider.js';
 import { track, trackOnce } from './track.js';
 import { $, reduced, mobile, initScroll, initReel, initForm, initMotion, autoHideHeader, loadImage } from './ui.js';
 import { CELLS, SERVICES, CLIENTS, FILTERS, CONFIG } from './data.js';
+import { riseLines, slugClapper, hoverTag, tagOn, magnetic, roll, parallax, marqueeWatch, clientStill, spotlight, perfOverlay } from './motion.js';
 import { url } from './base.js';
 
 history.scrollRestoration = 'manual';
@@ -31,13 +32,16 @@ const cue = initCue({
   onGo: () => lenis.scrollTo('#worlds', { duration: reduced ? 0 : 1.4, immediate: reduced }),
   dragging: () => !!stage?.dragging?.(),
 });
+// v3.1: the bottom dock is gone (the owner's call); initDock finds no #dock and returns null
 const dock = initDock({ lenis, onJump: (why) => { cue?.dismiss('dock'); track('dock_jump', { why }); } });
 // the logo steps aside while reading down the page (never while we're still in the sphere)
 autoHideHeader(lenis, { after: () => $('#work').offsetHeight });
-const hoverTag = $('#hover-tag');
+const tag = hoverTag($('#hover-tag'));
 
 $('#who').textContent = CONFIG.whoWeAre;
-$('#clients-list').innerHTML = CLIENTS.map((c) => `<li>${c}</li>`).join('');
+// clients: two rows sliding opposite ways (each list rendered twice for a seamless loop; the copy is hidden from readers)
+const row = (names) => `<div class="marquee${names === CLIENTS ? '' : ' marquee--rev'}"><ul class="marquee__track">${[0, 1].map((k) => names.map((c) => `<li data-client="${c}"${k ? ' aria-hidden="true"' : ''}>${c}</li>`).join('')).join('')}</ul></div>`;
+$('#clients-list').innerHTML = row(CLIENTS) + row([...CLIENTS].reverse());
 const films = [...new Set(CELLS.map((c) => c.film))];
 $('#work-list').innerHTML = films.map((f) => `<li><button type="button" data-film="${f}">${f}</button></li>`).join('');
 $('#work-list').addEventListener('click', (e) => { const b = e.target.closest('[data-film]'); if (b) openFilm(b.dataset.film, 'list'); });
@@ -72,15 +76,18 @@ else {
   try {
     stage = new Stage($('#stage'), {
       mobile,
+      low: html.classList.contains('tier-low'),
       onTileClick: (cell) => openFilm(CELLS[cell].film, 'sphere'),
       onTileHover: (cell, e) => {
-        if (cell == null || !e) { hoverTag.classList.remove('is-in'); return; }
-        hoverTag.textContent = CELLS[cell].film;
-        hoverTag.style.transform = `translate(${e.clientX + 16}px, ${e.clientY + 16}px)`;
-        hoverTag.classList.add('is-in');
+        if (cell == null || !e) { tag.hide(); return; }
+        tag.show(CELLS[cell].film, { film: true });
+        tag.move(e.clientX, e.clientY);
       },
     });
     stage.onLost = () => goLite('context-lost');
+    // the governor is at its lowest pixel ratio and frames still run late: drop the dock's live blur
+    stage.onFloor = () => { html.classList.add('no-live-blur'); track('quality_floor'); };
+    lenis.on('scroll', () => { if (stage) stage.lastScroll = performance.now(); });
     stage.onDragStart = () => trackOnce('first_drag', { ms: since() });
     stage.onDragEnd = () => cue?.afterDrag();
     stage.onVideoFail = () => trackOnce('video_fail', { what: 'atlas' });
@@ -98,8 +105,8 @@ function openFilm(film, from) {
 }
 const reel = initReel({
   lenis,
-  onOpen: () => stage?.video.pause(),
-  onClose: () => { if (stage?.visible) playStage(); cue?.afterPlayer(); },
+  onOpen: () => { if (stage) { stage.video.pause(); stage.held = true; } },
+  onClose: () => { if (stage) stage.held = false; if (stage?.visible) playStage(); cue?.afterPlayer(); },
 });
 
 // ---------- the eye: climb, curl, dot, CCTV, then straight into the sphere ----------
@@ -111,7 +118,7 @@ let captionOn = false;
 if (mobile) {
   const chip = document.createElement('p');
   chip.className = 'globe__chip';
-  chip.textContent = 'Swipe sideways to look · Tap a film · Swipe up ↓';
+  chip.textContent = 'Tap to read · Swipe to look';
   caption.appendChild(chip);
   caption.addEventListener('click', () => caption.classList.toggle('is-folded'));
   const foldOnTouch = (e) => {
@@ -137,10 +144,10 @@ let workP = 0;
 function worldIn() {
   if (!html.classList.contains('is-intro') && $('.brand').classList.contains('is-in')) return;
   html.classList.remove('is-intro');
-  html.classList.toggle('in-work', workP < 0.6);
+  html.classList.toggle('in-work', workP < 0.1);
   $('.brand').classList.add('is-in');
-  dock.show();
-  setCaption(workP < 0.25);
+  dock?.show();
+  setCaption(workP < 0.1);
 }
 // the landing has settled: start the cue's clock (or show it at once if they already tried to scroll)
 function landed(now = false) {
@@ -227,23 +234,20 @@ async function intro() {
   if (skippedBy === 'scroll') { setTimeout(() => lenis.start(), 600); landed(true); } else { lenis.start(); landed(); }
 }
 
-// ---------- SC 01: the work. Scrolling pushes forward through the films, then hands over to the worlds ----------
+// ---------- SC 01: the work. Scrolling flies into the film nearest the middle of the view, then hands over to the worlds ----------
 ScrollTrigger.create({
   trigger: '#work', start: 'top top', end: 'bottom bottom',
   onUpdate: (s) => {
     const p = s.progress;
-    if (stage && !reduced) {
-      stage.state.dolly = smooth(0, 0.85, p);
-      stage.state.targetSpin -= (p - workP) * 0.5; // a little turn as well, but forward is the point
-    }
+    if (stage) stage.state.dive = reduced ? 0 : smooth(0.02, 0.8, p);
     workP = p;
     if (p > 0.01 && landedAt) trackOnce('first_scroll', { ms: since() });
     if (p >= 0.05) cue?.dismiss('scroll');
     if (!html.classList.contains('is-intro')) {
-      setCaption(p < 0.25);
-      html.classList.toggle('in-work', p < 0.6);
+      setCaption(p < 0.1);
+      html.classList.toggle('in-work', p < 0.1);
     }
-    const fade = String(1 - smooth(0.72, 1, p));
+    const fade = String(1 - smooth(0.82, 1, p));
     if (stage) stage.canvas.style.opacity = fade;
     else $('#work-grid').style.opacity = fade;
   },
@@ -254,34 +258,18 @@ ScrollTrigger.create({
 // ---------- SC 02: worlds ----------
 const n = SERVICES.length;
 const worldsEl = $('#worlds');
-const bg = $('#wwd-bg');
-const vids = SERVICES.map((s) => {
-  const v = document.createElement('video');
-  Object.assign(v, { muted: true, loop: true, playsInline: true, preload: 'none' });
-  v.poster = url(`media/loop-${s.loop}.jpg`);
-  v.dataset.src = url(`media/loop-${s.loop}.mp4`);
-  bg.appendChild(v);
-  return v;
-});
+// v3.1: the worlds sit on plain black, no film playing behind them (the owner's call)
 let worldsOn = false;
 let focused = 0;
-function playWorld(i) {
-  vids.forEach((v, k) => {
-    if (k === i && worldsOn && !mobile && !reduced && !motion?.paused) {
-      if (!v.getAttribute('src')) v.src = v.dataset.src;
-      v.play().catch(() => {});
-    } else v.pause();
-  });
-}
+$('#drum-count').innerHTML = `World <span class="roll-n"></span> / ${String(n).padStart(2, '0')}`;
+const drumNum = $('#drum-count .roll-n');
 const drum = new Drum($('#drum'), SERVICES, {
   onFocus: (i) => {
     focused = i;
     const s = SERVICES[i];
     retype($('#drum-tag'), s.tagline, { animate: worldsOn });
-    $('#drum-count').textContent = `World ${String(i + 1).padStart(2, '0')} / ${String(n).padStart(2, '0')}`;
+    roll(drumNum, String(i + 1).padStart(2, '0'));
     worldsEl.style.setProperty('--accent', s.accent);
-    vids.forEach((v, k) => v.classList.toggle('is-on', k === i));
-    playWorld(i);
   },
   onPick: (i, el) => pickWorld(i, el),
 });
@@ -295,14 +283,24 @@ const worldsST = ScrollTrigger.create({
   onUpdate: (s) => drum.setCenter(s.progress * (n - 1)),
   onToggle: (s) => {
     worldsOn = s.isActive;
-    playWorld(focused);
     if (worldsOn) {
       retype($('#drum-tag'), SERVICES[focused].tagline);
       cue?.reached();
       trackOnce('sc02_reached', { ms: since() });
+      nudgeDrum();
     }
   },
 });
+// the first time the drum arrives it turns a fraction and back, so it reads as something that turns
+let nudged = false;
+function nudgeDrum() {
+  if (nudged || reduced) return;
+  nudged = true;
+  try { if (sessionStorage.getItem('aihi-nudged')) return; sessionStorage.setItem('aihi-nudged', '1'); } catch (e) { /* private mode */ }
+  gsap.timeline({ delay: 0.5, onUpdate: () => drum.render() })
+    .to(drum, { nudge: 0.18, duration: 0.35, ease: 'power2.inOut' })
+    .to(drum, { nudge: 0, duration: 0.35, ease: 'power2.inOut' });
+}
 // settle on the nearest word when the wheel stops
 let snapTimer;
 let picking = false;
@@ -319,8 +317,13 @@ lenis.on('scroll', () => {
 
 function pickWorld(i, el) {
   if (picking) return;
+  // a word off the centre: turn the drum to it, then go straight in (one click, not two)
   if (!reduced && Math.abs(i - drum.center) > 0.5) {
-    lenis.scrollTo(worldsST.start + (i / (n - 1)) * (worldsST.end - worldsST.start), { duration: 1 });
+    picking = true;
+    lenis.scrollTo(worldsST.start + (i / (n - 1)) * (worldsST.end - worldsST.start), {
+      duration: 0.55, force: true,
+      onComplete: () => { picking = false; pickWorld(i, el); },
+    });
     return;
   }
   picking = true;
@@ -341,7 +344,7 @@ addEventListener('pageshow', (e) => {
   picking = false;
   drum.exitIndex = -1;
   drum.exit = 0;
-  gsap.set('.drum__word', { clearProps: 'transform' });
+  gsap.set('.drum__word', { clearProps: 'transform,scale' });
   gsap.set('.drum__meta, .wwd__head', { opacity: 1 });
   drum.render();
   lenis.start();
@@ -349,12 +352,22 @@ addEventListener('pageshow', (e) => {
 
 // ---------- the sphere's tools: filter by sector, look left / right without dragging ----------
 const chipsEl = $('#work-filter');
-chipsEl.innerHTML = FILTERS.map((f, i) => `<button type="button" class="filter-chip${i ? '' : ' is-on'}" data-filter="${f.key}" aria-pressed="${i ? 'false' : 'true'}">${f.label}</button>`).join('');
+chipsEl.innerHTML = `<span class="chip-pill" aria-hidden="true"></span>` + FILTERS.map((f, i) => `<button type="button" class="filter-chip${i ? '' : ' is-on'}" data-filter="${f.key}" aria-pressed="${i ? 'false' : 'true'}">${f.label}</button>`).join('');
+// M7: one paper pill slides under the chosen chip (x and width, so its round ends never stretch)
+const pill = chipsEl.querySelector('.chip-pill');
+const placePill = (b, animate) => {
+  const v = { x: b.offsetLeft, width: b.offsetWidth };
+  if (animate && !reduced) gsap.to(pill, { ...v, duration: 0.26, ease: 'power3.inOut', overwrite: true }); else gsap.set(pill, v);
+};
+const pillNow = () => placePill(chipsEl.querySelector('.is-on'), false);
+document.fonts.ready.then(pillNow);
+addEventListener('resize', pillNow);
 chipsEl.addEventListener('click', (e) => {
   const b = e.target.closest('[data-filter]');
   if (!b) return;
   const key = b.dataset.filter;
   chipsEl.querySelectorAll('[data-filter]').forEach((c) => { const on = c === b; c.classList.toggle('is-on', on); c.setAttribute('aria-pressed', String(on)); });
+  placePill(b, true);
   const keep = key === 'all' ? null : (cell) => CELLS[cell].sector === key;
   stage?.setFilter(keep);
   $('#work-grid').querySelectorAll('[data-cell]').forEach((t) => t.classList.toggle('is-dim', !!keep && !keep(+t.dataset.cell)));
@@ -377,7 +390,6 @@ addEventListener('keydown', (e) => {
 motion = initMotion({
   onChange: (paused) => {
     if (stage) { stage.state.paused = paused; if (paused) stage.video.pause(); else if (stage.visible && stage.running) playStage(); }
-    playWorld(focused);
   },
 });
 
@@ -388,14 +400,32 @@ fadeOnScroll($('#craft'));
 fadeOnScroll($('#contact'));
 const ba = $('#craft .ba');
 if (ba) initSlider(ba, ba.dataset.src);
-gsap.from('.step', { y: 40, opacity: 0, duration: 1.1, ease: 'power3.out', stagger: 0.12, scrollTrigger: { trigger: '.steps', start: 'top 86%', once: true } });
-gsap.from('.clients li', { y: 24, opacity: 0, duration: 0.9, ease: 'power3.out', stagger: 0.06, scrollTrigger: { trigger: '.clients', start: 'top 85%', once: true } });
-gsap.from('.form', { y: 40, opacity: 0, duration: 1.2, ease: 'power3.out', scrollTrigger: { trigger: '.form', start: 'top 88%', once: true } });
+if (!reduced) {
+  gsap.from('.step', { y: 32, opacity: 0, duration: 0.9, ease: 'expo.out', stagger: 0.1, scrollTrigger: { trigger: '.steps', start: 'top 86%', once: true } });
+  gsap.from('.clients .marquee', { opacity: 0, duration: 0.8, stagger: 0.12, scrollTrigger: { trigger: '.clients', start: 'top 85%', once: true } });
+  gsap.from('.form', { y: 32, opacity: 0, duration: 1, ease: 'expo.out', scrollTrigger: { trigger: '.form', start: 'top 88%', once: true } });
+}
+// v3 motion (final.md §4)
+slugClapper(document, { skip: '.globe__caption' });
+whenReady(() => riseLines(document, '.step p, .note, .contact__lede, .contact__reply, .sign small'));
+magnetic();
+tagOn(tag, [...document.querySelectorAll('.drum__word')], 'Enter');
+if (ba) tagOn(tag, [ba], 'Drag');
+parallax([
+  { el: '#craft .h2', trigger: '#craft', from: { yPercent: 0 }, to: { yPercent: -8 }, start: 'top bottom', end: 'center top' },
+  { el: '.steps', trigger: '#craft', from: { yPercent: 0 }, to: { yPercent: 3 }, start: 'top bottom', end: 'center top' },
+  { el: '#craft .ba canvas', trigger: '#craft .ba', from: { scale: 1.08 }, to: { scale: 1 }, start: 'top 90%', end: 'top 40%', settle: true },
+]);
+marqueeWatch([...document.querySelectorAll('.marquee')]);
+clientStill($('#client-still'), [...document.querySelectorAll('.marquee__track li:not([aria-hidden])')], (name) => CELLS.findIndex((c) => c.film.toLowerCase().startsWith(name.toLowerCase())));
+spotlight([...document.querySelectorAll('.step'), $('#brief')]);
+// at the form, the form's own button is the one marigold button in view
+perfOverlay(() => stage);
 
 // ---------- go ----------
 document.fonts.ready.then(() => {
   ScrollTrigger.refresh();
-  dock.measure();
+  dock?.measure();
   if (location.hash) {
     const el = document.querySelector(location.hash);
     if (el) lenis.scrollTo(el, { immediate: true });
