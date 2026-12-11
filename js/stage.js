@@ -119,7 +119,7 @@ export class Stage {
       time: 0,
       fovBoost: 0,    // extra lens width while the intro flies us in; eases to 0
       dolly: 0,       // (v2, unused)
-      dive: 0,        // 0 centre of the sphere, 1 flown into the film nearest the middle of the view (scroll in SC 01)
+      dive: 0,        // scroll in SC 01: 0 at rest, 1 eased forward with every film dissolved away
       paused: false,  // "Pause motion": no auto-rotation
       lookX: 0, lookY: 0, lookTX: 0, lookTY: 0, // the room leans a little toward the mouse (desktop)
     };
@@ -130,11 +130,6 @@ export class Stage {
     this._v = new THREE.Vector3();
     this._p = new THREE.Vector3();
     this._e = new THREE.Euler(0, 0, 0, 'XYZ');
-    this._qc = new THREE.Quaternion();
-    this._m4 = new THREE.Matrix4();
-    this._up = new THREE.Vector3();
-    this._o = new THREE.Vector3();
-    this.diveTarget = null;
     this.lastDraw = 0;
     this.prev = { dive: -1, reveal: -1, fov: -1 };
 
@@ -242,7 +237,7 @@ export class Stage {
       });
       const mesh = new THREE.Mesh(geometry, material);
       mesh.frustumCulled = false;
-      mesh.userData = { ...t, index: i, cell, delay: Math.random() * 0.45, row: i % 3, slot: Math.floor(i / 3), hover: 0, dim: 0, dimT: 0 };
+      mesh.userData = { ...t, index: i, cell, delay: Math.random() * 0.45, fadeR: Math.random(), row: i % 3, slot: Math.floor(i / 3), hover: 0, dim: 0, dimT: 0 };
       this.scene.add(mesh);
       return mesh;
     });
@@ -366,7 +361,7 @@ export class Stage {
 
     // spin: gentle auto-rotation on the globe, damped toward drag target
     const diving = s.dive > 0.0005 && !this.reduced;
-    if (!this.reduced && !s.paused && s.morph > 0.5 && !diving) s.targetSpin += dt * 0.05 * (1 - s.inside * 0.6);
+    if (!this.reduced && !s.paused && s.morph > 0.5) s.targetSpin += dt * 0.05 * (1 - s.inside * 0.6);
     s.spin = D(s.spin, s.targetSpin, 6, dt);
     const tiltT = s.targetTilt + 0.18 * (1 - s.inside);
     s.tilt = D(s.tilt, tiltT, 6, dt);
@@ -382,15 +377,14 @@ export class Stage {
     // camera: outside -> centre of the sphere
     const e = easeInOut(s.inside);
     const R = this.globeR;
-    // scroll in SC 01: the camera turns to the film nearest the middle of the view and flies into it,
-    // the lens narrowing as it goes, until that film fills the screen
+    // scroll in SC 01: the room keeps turning slowly while the camera eases a little way forward, the lens
+    // narrowing a touch, and the films dissolve away one by one (those straight ahead first), long before
+    // any comes close enough to look soft
     const dv = diving ? s.dive * e : 0;
-    const fov = THREE.MathUtils.lerp(35, 78, e) + s.fovBoost - smooth(clamp01(dv)) * 30;
+    const fov = THREE.MathUtils.lerp(35, 78, e) + s.fovBoost - smooth(clamp01(dv)) * 10;
     if (fov !== this.prev.fov) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); this.prev.fov = fov; busy = true; }
     if (s.dive !== this.prev.dive || s.reveal !== this.prev.reveal) { this.prev.dive = s.dive; this.prev.reveal = s.reveal; busy = true; }
-    if (dv > 0) { if (!this.diveTarget) { this.diveTarget = this.nearestAhead(); this.setHover(null); } } else this.diveTarget = null;
-    const target = this.diveTarget;
-    const others = target ? smooth(clamp01(dv * 1.6)) * 0.85 : 0; // the rest of the room dims as we go in
+    if (dv > 0 && this.hovered) this.setHover(null);
 
     const pos = this._p;
     const q = this._qt;
@@ -432,43 +426,20 @@ export class Stage {
       u.uHover.value = d.hover * (1 - d.dim);
       d.dim = D(d.dim, d.dimT, 7, dt);
       if (Math.abs(d.dim - d.dimT) > 0.002) busy = true;
-      u.uDim.value = m === target ? d.dim : Math.max(d.dim, others);
-      u.uOpacity.value = s.reveal;
+      u.uDim.value = d.dim;
+      // the dissolve: each film fades at its own random moment across the whole scroll (the ones ahead,
+      // nearest the camera, a touch earlier), so the room thins out evenly instead of opening a hole
+      let gone = 0;
+      if (dv > 0) {
+        const ahead = clamp01(-m.position.z / R);
+        const from = 0.12 + d.fadeR * 0.6 + (1 - ahead) * 0.05;
+        gone = smooth(clamp01((dv - from) / 0.25));
+      }
+      u.uOpacity.value = s.reveal * (1 - gone);
     }
 
-    const cam = this.camera;
-    if (target) {
-      const dir = this._v.copy(target.position).normalize();
-      // look straight at the film with its own "up" as up, so it lands level, never rolled
-      this._up.set(0, 1, 0).applyQuaternion(target.quaternion);
-      this._qc.setFromRotationMatrix(this._m4.lookAt(this._o.set(0, 0, 0), dir, this._up));
-      cam.quaternion.identity().slerp(this._qc, smooth(clamp01(dv / 0.4)));
-      // stand where the film covers the whole screen (a little closer, so its edges leave the frame)
-      const tanV = Math.tan(THREE.MathUtils.degToRad(fov / 2));
-      const f = target.material.uniforms.uFlat.value;
-      // landscape screens: the film covers the frame; portrait (phones): it spans the width, so it isn't cropped to mush
-      const byH = f.y / 2 / tanV;
-      const byW = f.x / 2 / (tanV * cam.aspect);
-      const fill = cam.aspect < 1 ? Math.max(byH, byW) * 0.96 : Math.min(byH, byW) * 0.82;
-      cam.position.copy(dir).multiplyScalar(Math.max(0, R - fill) * easeInOut(clamp01(dv)));
-    } else {
-      cam.quaternion.identity();
-      cam.position.set(0, 0, THREE.MathUtils.lerp(CAM_OUT, 0.0001, e));
-    }
+    this.camera.position.set(0, 0, THREE.MathUtils.lerp(CAM_OUT, 0.0001, e) - easeInOut(clamp01(dv)) * R * 0.4);
     return busy;
-  }
-
-  // the lit film closest to straight ahead
-  nearestAhead() {
-    let best = null;
-    let bd = -2;
-    for (const m of this.meshes) {
-      if (m.userData.dimT) continue;
-      const l = m.position.length() || 1;
-      const dot = -m.position.z / l;
-      if (dot > bd) { bd = dot; best = m; }
-    }
-    return best;
   }
 
   // ---------- filter and look buttons ----------

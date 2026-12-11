@@ -105,7 +105,7 @@ export function initReel({ lenis, onOpen, onClose, service } = {}) {
       dlg.close();
       prefillBrief({ film, service });
       // the player's close event comes a moment later, so start the scroll again ourselves
-      if (lenis) { lenis.start(); lenis.scrollTo('#contact', { duration: reduced ? 0 : 1.6, immediate: reduced, force: true }); }
+      if (lenis) { lenis.start(); lenis.scrollTo('#contact', { duration: reduced ? 0 : 1.6, immediate: reduced, force: true, lock: true }); }
       else $('#contact').scrollIntoView();
     }
   });

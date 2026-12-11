@@ -234,12 +234,16 @@ async function intro() {
   if (skippedBy === 'scroll') { setTimeout(() => lenis.start(), 600); landed(true); } else { lenis.start(); landed(); }
 }
 
-// ---------- SC 01: the work. Scrolling flies into the film nearest the middle of the view, then hands over to the worlds ----------
+// ---------- SC 01: the work. Scrolling turns the room slowly while the films dissolve, then hands over to the worlds ----------
 ScrollTrigger.create({
   trigger: '#work', start: 'top top', end: 'bottom bottom',
   onUpdate: (s) => {
     const p = s.progress;
-    if (stage) stage.state.dive = reduced ? 0 : smooth(0.02, 0.8, p);
+    // scrolling turns the room a little further and eases forward while the films dissolve to black
+    if (stage && !reduced) {
+      stage.state.dive = Math.min(1, Math.max(0, (p - 0.02) / 0.78)); // linear: the dissolve spreads evenly over the scroll
+      stage.state.targetSpin += (p - workP) * 0.7;
+    }
     workP = p;
     if (p > 0.01 && landedAt) trackOnce('first_scroll', { ms: since() });
     if (p >= 0.05) cue?.dismiss('scroll');
@@ -281,6 +285,12 @@ ScrollTrigger.create({
 const worldsST = ScrollTrigger.create({
   trigger: '#worlds', start: 'top top', end: 'bottom bottom',
   onUpdate: (s) => drum.setCenter(s.progress * (n - 1)),
+  // arriving holds the page here: one scroll gesture turns one word (see the stepper below)
+  onEnter: () => holdWorlds(0),
+  onEnterBack: () => holdWorlds(n - 1),
+  // anything that carries the page out (a jump to the form) ends the hold
+  onLeave: () => { if (held) { held = false; lenis.unlock(); } },
+  onLeaveBack: () => { if (held) { held = false; lenis.unlock(); } },
   onToggle: (s) => {
     worldsOn = s.isActive;
     if (worldsOn) {
@@ -301,23 +311,99 @@ function nudgeDrum() {
     .to(drum, { nudge: 0.18, duration: 0.35, ease: 'power2.inOut' })
     .to(drum, { nudge: 0, duration: 0.35, ease: 'power2.inOut' });
 }
-// settle on the nearest word when the wheel stops
-let snapTimer;
+// ---------- the worlds stepper: the page holds still while each scroll gesture turns one word ----------
+// Free scrolling let one trackpad swipe fly past all five words. Now, once the worlds arrive, the page is held:
+// a wheel or trackpad gesture, a swipe on a phone, or ↓ / ↑ / Space / Page keys turn exactly one word.
+// Past the last word (or before the first) the hold lets go and the page carries on.
 let picking = false;
 let pickedEl = null;
+let held = false;
+let wIndex = 0;
+let busyUntil = 0;   // no new step until the last one has landed
+let armed = false;   // a step needs a fresh gesture, not the tail of the one that made the last step
+let wAcc = 0;
+let lastWheelT = 0;
+let lastWheelAbs = 0;
+// (kept 1px inside the section: its exact top edge already counts as having left it)
+const wordY = (i) => Math.min(worldsST.end - 1, Math.max(worldsST.start + 1, worldsST.start + (i / (n - 1)) * (worldsST.end - worldsST.start)));
+let stepping = false;
+
+function holdWorlds(i) {
+  // a jump that is only passing through (to the form, say: scrollTo with lock) is left alone
+  if (held || picking || lenis._isLocked) return;
+  held = true;
+  wIndex = i;
+  armed = false;
+  wAcc = 0;
+  busyUntil = performance.now() + 450; // swallow what's left of the gesture that brought us here
+  // lock, not stop: wheel and touch no longer move the page, but our own scrollTo still glides
+  lenis.start(); // (after a trip into a world and back, Lenis may still be stopped)
+  lenis.lock();
+  lenis.scrollTo(wordY(i), { immediate: true, force: true });
+}
+function releaseWorlds(dir) {
+  held = false;
+  lenis.unlock();
+  // step just outside the section, so turning back re-holds it on the right word
+  lenis.scrollTo(dir > 0 ? worldsST.end + 2 : worldsST.start - 2, { immediate: true, force: true });
+}
+function stepWorld(dir) {
+  const now = performance.now();
+  if (now < busyUntil) return;
+  const next = wIndex + dir;
+  if (next < 0 || next > n - 1) { releaseWorlds(dir); return; }
+  wIndex = next;
+  busyUntil = now + (reduced ? 200 : 620);
+  stepping = true;
+  const done = () => { stepping = false; };
+  lenis.scrollTo(wordY(next), reduced ? { immediate: true, force: true, onComplete: done } : { duration: 0.6, force: true, easing: (t) => 1 - Math.pow(1 - t, 3), onComplete: done });
+}
+// anything else that moves the page while it is held: a phone's fling carrying on after the finger lifts is
+// pulled back to the word; on a desktop (the scrollbar, find-in-page) the drum simply follows
+const coarse = matchMedia('(pointer: coarse)').matches;
 lenis.on('scroll', () => {
-  clearTimeout(snapTimer);
-  snapTimer = setTimeout(() => {
-    if (!worldsST.isActive || picking || reduced) return;
-    const target = Math.round(worldsST.progress * (n - 1)) / (n - 1);
-    const y = worldsST.start + target * (worldsST.end - worldsST.start);
-    if (Math.abs(y - lenis.scroll) > 2) lenis.scrollTo(y, { duration: 0.8 });
-  }, 170);
+  if (!held || stepping || picking) return;
+  if (Math.abs(lenis.scroll - wordY(wIndex)) <= 2) return;
+  if (coarse) lenis.scrollTo(wordY(wIndex), { immediate: true, force: true });
+  else wIndex = Math.round(worldsST.progress * (n - 1));
+});
+addEventListener('wheel', (e) => {
+  if (!held || e.ctrlKey) return;
+  e.preventDefault();
+  const now = performance.now();
+  const d = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
+  const abs = Math.abs(d);
+  const gap = now - lastWheelT;
+  // a new gesture: a pause in the wheel, or a trackpad swipe speeding up again over its own momentum
+  if (now >= busyUntil && (gap > 160 || abs > lastWheelAbs * 1.6 + 4)) { armed = true; wAcc = 0; }
+  lastWheelT = now;
+  lastWheelAbs = abs;
+  if (!armed || picking) return;
+  wAcc += d;
+  if (Math.abs(wAcc) >= 24) { armed = false; stepWorld(Math.sign(wAcc)); wAcc = 0; }
+}, { passive: false });
+let touchY = null;
+addEventListener('touchstart', (e) => { touchY = held && e.touches.length === 1 ? e.touches[0].clientY : null; }, { passive: true });
+addEventListener('touchmove', (e) => {
+  if (!held) return;
+  e.preventDefault();
+  if (touchY === null || picking) return;
+  const dy = touchY - e.touches[0].clientY;
+  if (Math.abs(dy) > 34) { touchY = null; stepWorld(Math.sign(dy)); }
+}, { passive: false });
+addEventListener('keydown', (e) => {
+  if (!held || picking || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  const down = e.key === 'ArrowDown' || e.key === 'PageDown' || (e.key === ' ' && !e.shiftKey);
+  const up = e.key === 'ArrowUp' || e.key === 'PageUp' || (e.key === ' ' && e.shiftKey);
+  if (!down && !up) return;
+  e.preventDefault();
+  stepWorld(down ? 1 : -1);
 });
 
 function pickWorld(i, el) {
   if (picking) return;
   // a word off the centre: turn the drum to it, then go straight in (one click, not two)
+  wIndex = i;
   if (!reduced && Math.abs(i - drum.center) > 0.5) {
     picking = true;
     lenis.scrollTo(worldsST.start + (i / (n - 1)) * (worldsST.end - worldsST.start), {
@@ -347,7 +433,11 @@ addEventListener('pageshow', (e) => {
   gsap.set('.drum__word', { clearProps: 'transform,scale' });
   gsap.set('.drum__meta, .wwd__head', { opacity: 1 });
   drum.render();
-  lenis.start();
+  // the hold was still on when we left (and Lenis stopped for the zoom): start it afresh on the word we left from
+  held = false;
+  stepping = false;
+  lenis.unlock();
+  if (worldsST.isActive) holdWorlds(Math.round(worldsST.progress * (n - 1))); else lenis.start();
 });
 
 // ---------- the sphere's tools: filter by sector, look left / right without dragging ----------
@@ -429,6 +519,8 @@ document.fonts.ready.then(() => {
   if (location.hash) {
     const el = document.querySelector(location.hash);
     if (el) lenis.scrollTo(el, { immediate: true });
+    ScrollTrigger.update();
+    if (worldsST.isActive && !held) holdWorlds(Math.round(worldsST.progress * (n - 1)));
   }
 });
 intro();
