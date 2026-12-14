@@ -14,10 +14,12 @@
   <link rel="preload" as="font" type="font/woff2" href="fonts/HostGrotesk-Latin.woff2" crossorigin>
   <link rel="stylesheet" href="css/site.css">
   <link rel="preload" as="image" href="media/logo-mask.png">
-  <!-- The intro plays once per visitor (?intro replays it). Reduced motion, deep links and lite mode skip it.
+  <!-- The intro plays every time the site is opened or reloaded (owner's call: once-per-visitor hid it).
+       It doesn't replay on Back, or when coming home from a page of this site; ?intro forces it anyway.
+       Reduced motion, deep links (#…) and lite mode skip it.
        Lite mode (?lite, or Data Saver on) swaps the 3D sphere for a still grid of the films.
        Quality tier (?tier=low|high to test): phones and small machines get tier-low (no live blur, DPR 1). -->
-  <script>try{var d=document.documentElement,q=new URLSearchParams(location.search),seen=null,rm=matchMedia('(prefers-reduced-motion: reduce)').matches,lite=q.has('lite')||!!(navigator.connection&&navigator.connection.saveData);try{seen=localStorage.getItem('aihi-intro-seen')}catch(x){}if(q.has('intro'))seen=null;d.classList.add('js');var t=q.get('tier'),low=t?t==='low':(matchMedia('(pointer: coarse)').matches||(navigator.hardwareConcurrency||8)<=4||(navigator.deviceMemory||8)<=4);d.classList.add(low?'tier-low':'tier-high');if(rm)d.classList.add('rm');if(lite)d.classList.add('lite');d.classList.add((seen||rm||lite||location.hash)?'no-intro':'is-intro')}catch(e){}</script>
+  <script>try{var d=document.documentElement,q=new URLSearchParams(location.search),seen=null,rm=matchMedia('(prefers-reduced-motion: reduce)').matches,lite=q.has('lite')||!!(navigator.connection&&navigator.connection.saveData);try{var nv=(performance.getEntriesByType&&performance.getEntriesByType('navigation')[0])||{},home=location.origin+location.pathname.replace(/index\.html$/,'');seen=nv.type==='back_forward'||(nv.type!=='reload'&&document.referrer.indexOf(home)===0)}catch(x){}if(q.has('intro'))seen=null;d.classList.add('js');var t=q.get('tier'),low=t?t==='low':(matchMedia('(pointer: coarse)').matches||(navigator.hardwareConcurrency||8)<=4||(navigator.deviceMemory||8)<=4);d.classList.add(low?'tier-low':'tier-high');if(rm)d.classList.add('rm');if(lite)d.classList.add('lite');d.classList.add((seen||rm||lite||location.hash)?'no-intro':'is-intro')}catch(e){}</script>
   <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js", "lenis": "./vendor/lenis.mjs" } }</script>
   <script src="vendor/gsap.min.js"></script>
   <script src="vendor/ScrollTrigger.min.js"></script>

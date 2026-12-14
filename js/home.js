@@ -228,7 +228,6 @@ async function intro() {
   climb.dispose();
   canvas.remove();
   if (stage) { Object.assign(stage.state, { reveal: 1, inside: 1, fovBoost: 0 }); setTimeout(() => { if (stage) stage.locked = false; }, 300); }
-  try { localStorage.setItem('aihi-intro-seen', '1'); } catch (e) { /* private mode */ }
   if (!skippedBy) track('intro_complete');
   // a wheel that skipped the intro mustn't fling straight through the sphere: hold for 600 ms, show the cue now
   if (skippedBy === 'scroll') { setTimeout(() => lenis.start(), 600); landed(true); } else { lenis.start(); landed(); }
